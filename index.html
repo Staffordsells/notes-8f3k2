@@ -1,0 +1,210 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f0d10">
+<title>voice notes</title>
+<style>
+:root{color-scheme:dark;--bg:#0f0d10;--fg:#f4eff1;--dim:#9a9096;--line:#2a242a;--card:#191519;--accent:#cf7a9c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui;padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 8px)}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+h1{font-size:13px;font-weight:500;letter-spacing:.05em;color:var(--dim);margin:0}
+h1 b{color:var(--accent)}
+.chip{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:4px 9px}
+.chip.on{color:var(--accent);border-color:var(--accent)}
+.panel{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px;margin-bottom:10px}
+.panel p{font-size:12px;color:var(--dim);margin:0 0 8px}
+summary{font-size:12px;color:var(--dim)}
+input,textarea{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:9px;border:1px solid var(--line);background:#0a080b;color:inherit}
+textarea{resize:vertical}
+#log{display:flex;flex-direction:column;gap:10px;margin-bottom:10px;min-height:35vh}
+.u{align-self:flex-end;background:#2c2229;padding:9px 12px;border-radius:14px 14px 4px 14px;max-width:85%;white-space:pre-wrap}
+.b{align-self:flex-start;max-width:88%}
+.note{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:9px 12px}
+.note button{width:32px;height:32px;flex:0 0 32px;border-radius:50%;border:0;background:var(--accent);color:#1a1015;font-size:13px}
+.note span{font-size:13px;color:var(--dim)}
+.bar{display:flex;gap:8px;align-items:flex-end}
+#t{flex:1}
+button{border:0;border-radius:11px;padding:11px 14px;background:var(--accent);color:#1a1015;font:inherit;font-weight:500}
+.ghost{background:var(--card);color:var(--fg);border:1px solid var(--line);font-weight:400}
+#st{font-size:11px;color:var(--dim);min-height:14px;margin-top:6px}
+#out audio{width:100%;margin-top:8px}
+#out a{font-size:12px;color:var(--accent);display:block;margin-top:6px}
+</style>
+<header><h1>voice notes from <b>her</b></h1><span class="chip" id="chip">no voice</span></header>
+
+<div class="panel">
+  <p id="hint">setting her voice up…</p>
+  <div class="bar"><button id="make">make the file</button></div>
+  <div id="out"></div>
+</div>
+
+<div class="panel">
+  <textarea id="script" rows="9">Hey baby. Come here. Put the phone down and just listen to me.
+
+You've been out all day and I've been thinking about one thing. Not the sofa. Not the bed. My mouth.
+
+So sit down. Don't say anything. Just let me.
+
+I'm going to start slow. Just the tip, just to hear that sound you make. Then I'm going to take more, all of it, until you're in the back of my throat and my eyes are watering.
+
+Look at me. Keep looking at me.
+
+You can hold my hair if you want. Don't push. Let me set the pace, nice and wet and unhurried, until your legs go and you forget what you were saying.
+
+And when you're close, tell me. Say it out loud, baby. Tell me you're close.
+
+Then give me all of it. Every drop. And don't you dare move after.</textarea>
+</div>
+
+<details class="panel"><summary>settings</summary>
+  <p style="margin-top:8px">key</p>
+  <input id="key" type="password" autocapitalize="off" autocorrect="off">
+  <p style="margin-top:8px">voice link</p>
+  <input id="url" autocapitalize="off" autocorrect="off">
+  <div class="bar" style="margin-top:8px"><button class="ghost" id="use">set voice</button><button class="ghost" id="save">save key</button></div>
+</details>
+
+<div id="log"></div>
+<div class="bar"><input id="t" placeholder="type back…" enterkeyhint="send"><button id="go">send</button></div>
+<div id="st"></div>
+<audio id="p" playsinline></audio>
+
+<script>
+const PASS = 'Sucker';
+const KEY = 'VENICE_ADMIN_KEY_48vqaSdBqDj9Ut-Rae-ZR3tD2N5nFpC43RYWrTR3T2';
+const REF = 'https://media.soundgasm.net/sounds/ee1d01a8f4ae35a06bcc65b28e28f10bba8a3301.m4a';
+
+if (localStorage.getItem('vn_pass') !== PASS) {
+  if (prompt('passphrase') === PASS) localStorage.setItem('vn_pass', PASS);
+  else document.body.innerHTML = '<p style="font:16px system-ui;padding:24px;color:#f4eff1">locked — reload to try again</p>';
+}
+
+if (localStorage.getItem('vn_pass') === PASS) {
+
+const $ = i => document.getElementById(i);
+const API = 'https://api.venice.ai/api/v1';
+const RELAY = 'https://api.allorigins.win/raw?url=';
+const TTS = 'tts-chatterbox-hd';
+const SYSTEM = `You are a woman sending voice notes to one man from wherever you are today. He is stuck somewhere public and can only type, so everything you send he has to hear. Speakable text only, no markdown, no asterisks. One to three sentences per note, like a real voice note: casual, unhurried, a little teasing, sometimes a question he has to answer. Adult and explicit when the moment earns it. Never describe actions in brackets.`;
+
+let h = JSON.parse(localStorage.getItem('vn_h') || '[]'), unlocked = false;
+const cfg = () => JSON.parse(localStorage.getItem('vn_cfg') || '{}');
+const key = () => (cfg().key || KEY).trim();
+
+$('key').value = cfg().key || KEY;
+$('url').value = cfg().url || REF;
+if (cfg().voice) { $('chip').textContent = 'voice ready'; $('chip').classList.add('on'); }
+h.forEach(m => m.role === 'user' ? bubble(m.content) : note(m.content, false));
+addEventListener('pointerdown', () => { if (!unlocked) { unlocked = true; $('p').play().catch(()=>{}); } });
+
+const saveH = () => localStorage.setItem('vn_h', JSON.stringify(h.slice(-40)));
+function bubble(t){ const d = document.createElement('div'); d.className='u'; d.textContent=t; $('log').append(d); scrollTo(0,1e9); }
+
+function note(text, play){
+  const w = document.createElement('div'); w.className='b';
+  const r = document.createElement('div'); r.className='note';
+  const b = document.createElement('button'); b.textContent='▶';
+  const s = document.createElement('span'); s.textContent=text;
+  r.append(b,s); w.append(r); $('log').append(w); scrollTo(0,1e9);
+  b.onclick = () => voice(text);
+  if (play) voice(text);
+}
+
+let q = [], busy = false;
+async function voice(text){
+  q.push(text); if (busy) return; busy = true;
+  while (q.length) {
+    const t = q.shift();
+    const r = await fetch(API + '/audio/speech', { method:'POST',
+      headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
+      body: JSON.stringify({ model: TTS, voice: cfg().voice, input: t.slice(0,3000), speed: 0.95 }) });
+    if (!r.ok) { $('st').textContent = r.status === 402 ? 'out of credits' : 'voice failed ' + r.status; break; }
+    const url = URL.createObjectURL(await r.blob());
+    await new Promise(d => { const p = $('p'); p.onended = p.onerror = d; p.src = url; p.play().catch(d); });
+  }
+  busy = false;
+}
+
+async function clone(src){
+  const media = /^https:\/\/media\.soundgasm\.net\//.test(src) ? src
+    : (await (await fetch(RELAY + encodeURIComponent(src))).text()).match(/https:\/\/media\.soundgasm\.net\/sounds\/[^"']+/)?.[0];
+  if (!media) throw new Error('no audio found at that link');
+  const r = await fetch(RELAY + encodeURIComponent(media));
+  if (!r.ok) throw new Error('relay refused');
+  const blob = await r.blob();
+  if (blob.size > 30e6) throw new Error('file too big');
+  const fd = new FormData();
+  fd.append('model', TTS);
+  fd.append('file', new Blob([blob], { type: blob.type || 'audio/mp4' }), 'ref.m4a');
+  const v = await fetch(API + '/audio/voices', { method:'POST', headers:{ Authorization:'Bearer ' + key() }, body: fd });
+  if (!v.ok) throw new Error('clone failed ' + v.status);
+  const { id } = await v.json();
+  localStorage.setItem('vn_cfg', JSON.stringify({ ...cfg(), voice: id, url: src, saved: Date.now() }));
+  $('chip').textContent = 'voice ready'; $('chip').classList.add('on');
+}
+
+async function make(){
+  const text = $('script').value.trim();
+  if (!text) return;
+  if (!cfg().voice) { $('st').textContent = 'set a voice first'; return; }
+  $('hint').textContent = 'recording…';
+  const r = await fetch(API + '/audio/speech', { method:'POST',
+    headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
+    body: JSON.stringify({ model: TTS, voice: cfg().voice, input: text.slice(0,3900), speed: 0.9 }) });
+  if (!r.ok) { $('hint').textContent = 'failed ' + r.status; return; }
+  const url = URL.createObjectURL(await r.blob());
+  $('hint').textContent = 'tap play, then save the file';
+  $('out').innerHTML = '';
+  const p = document.createElement('audio'); p.src = url; p.controls = true;
+  const a = document.createElement('a'); a.href = url; a.download = 'voice-note.wav'; a.textContent = 'save the file';
+  $('out').append(p, a);
+  p.play().catch(() => {});
+}
+$('make').onclick = make;
+
+$('save').onclick = () => { localStorage.setItem('vn_cfg', JSON.stringify({ ...cfg(), key: $('key').value.trim() })); $('st').textContent = 'key saved'; };
+$('use').onclick = async () => {
+  const v = $('url').value.trim(); if (!v) return;
+  $('st').textContent = 'pulling the clip…';
+  try { await clone(v); $('st').textContent = 'voice set'; } catch (e) { $('st').textContent = e.message; }
+};
+
+async function send(){
+  const t = $('t').value.trim(); if (!t) return;
+  $('t').value = ''; bubble(t); h.push({ role:'user', content:t }); saveH();
+  $('st').textContent = 'she is typing…';
+  let full = '';
+  try {
+    const r = await fetch(API + '/chat/completions', { method:'POST',
+      headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
+      body: JSON.stringify({ model:'venice-uncensored-1-2', stream:true, temperature:0.95, max_tokens:140,
+        messages:[{ role:'system', content:SYSTEM }, ...h.slice(-16)] }) });
+    if (!r.ok) throw new Error(r.status === 402 ? 'out of credits' : 'error ' + r.status);
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { done, value } = await rd.read(); if (done) break;
+      buf += dec.decode(value, { stream:true });
+      const lines = buf.split('\n'); buf = lines.pop();
+      for (const l of lines) { if (!l.startsWith('data:')) continue;
+        try { const d = JSON.parse(l.slice(5)); const x = d.choices?.[0]?.delta?.content; if (x) full += x; } catch {} }
+    }
+    $('st').textContent = '';
+    if (full.trim()) { h.push({ role:'assistant', content:full }); saveH(); note(full.trim(), true); }
+  } catch (e) { $('st').textContent = e.message; }
+}
+$('go').onclick = send;
+$('t').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+
+(async () => {
+  if (!cfg().voice) {
+    try { await clone(cfg().url || REF); await make(); }
+    catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message + ' — open settings and tap set voice'; }
+  } else {
+    $('hint').textContent = 'tap make the file for a new one';
+  }
+})();
+
+}
+</script>
