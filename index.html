@@ -59,11 +59,14 @@ Then give me all of it. Every drop. And don't you dare move after.</textarea>
 </div>
 
 <details class="panel"><summary>settings</summary>
+  <p style="margin-top:8px">pick a clip from Files</p>
+  <input id="file" type="file" accept="audio/*">
+  <p style="margin-top:8px">or paste a soundgasm link</p>
+  <input id="url" autocapitalize="off" autocorrect="off">
+  <div class="bar" style="margin-top:8px"><button class="ghost" id="use">set voice from link</button></div>
   <p style="margin-top:8px">key</p>
   <input id="key" type="password" autocapitalize="off" autocorrect="off">
-  <p style="margin-top:8px">voice link</p>
-  <input id="url" autocapitalize="off" autocorrect="off">
-  <div class="bar" style="margin-top:8px"><button class="ghost" id="use">set voice</button><button class="ghost" id="save">save key</button></div>
+  <div class="bar" style="margin-top:8px"><button class="ghost" id="save">save key</button></div>
 </details>
 
 <div id="log"></div>
@@ -140,17 +143,10 @@ async function pull(url){
       if (b.size > 2000) return b;
     } catch (e) {}
   }
-  throw new Error('every relay refused — try set voice again');
+  throw new Error('every relay refused — use the Files picker instead');
 }
 
-async function clone(src){
-  let media = src;
-  if (!/^https:\/\/media\.soundgasm\.net\//.test(src)) {
-    const html = await (await pull(src)).text();
-    media = html.match(/https:\/\/media\.soundgasm\.net\/sounds\/[^"']+/)?.[0];
-    if (!media) throw new Error('no audio at that link');
-  }
-  const blob = await pull(media);
+async function sendVoice(blob, src){
   if (blob.size > 30e6) throw new Error('file too big');
   const fd = new FormData();
   fd.append('model', TTS);
@@ -162,17 +158,39 @@ async function clone(src){
   $('chip').textContent = 'voice ready'; $('chip').classList.add('on');
 }
 
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('st').textContent = 'uploading clip…';
+  try { await sendVoice(f, cfg().url || REF); $('st').textContent = 'voice set — tap make the file'; }
+  catch (err) { $('st').textContent = err.message; }
+};
+
+$('use').onclick = async () => {
+  const src = $('url').value.trim(); if (!src) return;
+  $('st').textContent = 'pulling the clip…';
+  try {
+    let media = src;
+    if (!/^https:\/\/media\.soundgasm\.net\//.test(src)) {
+      const html = await (await pull(src)).text();
+      media = html.match(/https:\/\/media\.soundgasm\.net\/sounds\/[^"']+/)?.[0];
+      if (!media) throw new Error('no audio at that link');
+    }
+    await sendVoice(await pull(media), src);
+    $('st').textContent = 'voice set — tap make the file';
+  } catch (e) { $('st').textContent = e.message; }
+};
+
 async function make(){
   const text = $('script').value.trim();
   if (!text) return;
-  if (!cfg().voice) { $('st').textContent = 'set a voice first'; return; }
+  if (!cfg().voice) { $('hint').textContent = 'set a voice first'; return; }
   $('hint').textContent = 'recording…';
   const r = await fetch(API + '/audio/speech', { method:'POST',
     headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
     body: JSON.stringify({ model: TTS, voice: cfg().voice, input: text.slice(0,3900), speed: 0.9 }) });
   if (!r.ok) { $('hint').textContent = 'failed ' + r.status; return; }
   const url = URL.createObjectURL(await r.blob());
-  $('hint').textContent = 'tap play, then save the file';
+  $('hint').textContent = 'tap the play button below, then save the file';
   $('out').innerHTML = '';
   const p = document.createElement('audio'); p.src = url; p.controls = true;
   const a = document.createElement('a'); a.href = url; a.download = 'voice-note.wav'; a.textContent = 'save the file';
@@ -182,11 +200,6 @@ async function make(){
 $('make').onclick = make;
 
 $('save').onclick = () => { localStorage.setItem('vn_cfg', JSON.stringify({ ...cfg(), key: $('key').value.trim() })); $('st').textContent = 'key saved'; };
-$('use').onclick = async () => {
-  const v = $('url').value.trim(); if (!v) return;
-  $('st').textContent = 'pulling the clip…';
-  try { await clone(v); $('st').textContent = 'voice set'; } catch (e) { $('st').textContent = e.message; }
-};
 
 async function send(){
   const t = $('t').value.trim(); if (!t) return;
@@ -217,7 +230,7 @@ $('t').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefa
 (async () => {
   if (!cfg().voice) {
     try { await clone(cfg().url || REF); await make(); }
-    catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message + ' — open settings and tap set voice'; }
+    catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message; }
   } else {
     $('hint').textContent = 'tap make the file for a new one';
   }
