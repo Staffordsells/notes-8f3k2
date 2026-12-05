@@ -180,22 +180,37 @@ $('use').onclick = async () => {
   } catch (e) { $('st').textContent = e.message; }
 };
 
+let mkAbort = null, mkTick = null;
 async function make(){
+  if (mkAbort) { mkAbort.abort(); return; }
   const text = $('script').value.trim();
-  if (!text) return;
+  if (!text) { $('hint').textContent = 'the script box is empty'; return; }
   if (!cfg().voice) { $('hint').textContent = 'set a voice first'; return; }
-  $('hint').textContent = 'recording…';
-  const r = await fetch(API + '/audio/speech', { method:'POST',
-    headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
-    body: JSON.stringify({ model: TTS, voice: cfg().voice, input: text.slice(0,3900), speed: 0.9 }) });
-  if (!r.ok) { $('hint').textContent = 'failed ' + r.status; return; }
-  const url = URL.createObjectURL(await r.blob());
-  $('hint').textContent = 'tap the play button below, then save the file';
-  $('out').innerHTML = '';
-  const p = document.createElement('audio'); p.src = url; p.controls = true;
-  const a = document.createElement('a'); a.href = url; a.download = 'voice-note.wav'; a.textContent = 'save the file';
-  $('out').append(p, a);
-  p.play().catch(() => {});
+  mkAbort = new AbortController();
+  let secs = 0;
+  $('hint').textContent = 'recording… 0s (tap button to stop)';
+  mkTick = setInterval(() => { secs++; $('hint').textContent = 'recording… ' + secs + 's (tap button to stop)'; }, 1000);
+  const cutoff = setTimeout(() => mkAbort && mkAbort.abort(), 120000);
+  try {
+    const r = await fetch(API + '/audio/speech', { method:'POST', signal: mkAbort.signal,
+      headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
+      body: JSON.stringify({ model: TTS, voice: cfg().voice, input: text.slice(0,3900), speed: 0.9 }) });
+    if (!r.ok) {
+      const body = await r.text().catch(() => '');
+      throw new Error(r.status === 402 ? 'failed 402 — no credits on the key' : 'failed ' + r.status + ' ' + body.slice(0, 80));
+    }
+    const url = URL.createObjectURL(await r.blob());
+    $('hint').textContent = 'done in ' + secs + 's — tap play below, then save';
+    $('out').innerHTML = '';
+    const p = document.createElement('audio'); p.src = url; p.controls = true;
+    const a = document.createElement('a'); a.href = url; a.download = 'voice-note.wav'; a.textContent = 'save the file';
+    $('out').append(p, a);
+    p.play().catch(() => {});
+  } catch (e) {
+    $('hint').textContent = e.name === 'AbortError' ? 'stopped at ' + secs + 's — tap to try again' : e.message;
+  } finally {
+    clearInterval(mkTick); clearTimeout(cutoff); mkAbort = null;
+  }
 }
 $('make').onclick = make;
 
@@ -229,8 +244,11 @@ $('t').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefa
 
 (async () => {
   if (!cfg().voice) {
-    try { await clone(cfg().url || REF); await make(); }
-    catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message; }
+    try {
+      const blob = await pull(REF);
+      await sendVoice(blob, REF);
+      $('hint').textContent = 'voice ready — tap make the file';
+    } catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message; }
   } else {
     $('hint').textContent = 'tap make the file for a new one';
   }
