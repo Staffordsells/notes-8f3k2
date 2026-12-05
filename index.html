@@ -24,19 +24,19 @@ textarea{resize:vertical}
 .note{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:9px 12px}
 .note button{width:32px;height:32px;flex:0 0 32px;border-radius:50%;border:0;background:var(--accent);color:#1a1015;font-size:13px}
 .note span{font-size:13px;color:var(--dim)}
-.bar{display:flex;gap:8px;align-items:flex-end}
+.bar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
 #t{flex:1}
 button{border:0;border-radius:11px;padding:11px 14px;background:var(--accent);color:#1a1015;font:inherit;font-weight:500}
 .ghost{background:var(--card);color:var(--fg);border:1px solid var(--line);font-weight:400}
 #st{font-size:11px;color:var(--dim);min-height:14px;margin-top:6px}
-#out audio{width:100%;margin-top:8px}
+#out video,#out audio{width:100%;margin-top:8px;border-radius:10px}
 #out a{font-size:12px;color:var(--accent);display:block;margin-top:6px}
 </style>
 <header><h1>voice notes from <b>her</b></h1><span class="chip" id="chip">no voice</span></header>
 
 <div class="panel">
   <p id="hint">setting her voice up…</p>
-  <div class="bar"><button id="make">make the file</button></div>
+  <div class="bar"><button id="make">make the video</button></div>
   <div id="out"></div>
 </div>
 
@@ -59,11 +59,11 @@ Then give me all of it. Every drop. And don't you dare move after.</textarea>
 </div>
 
 <details class="panel"><summary>settings</summary>
-  <p style="margin-top:8px">pick a clip from Files</p>
-  <input id="file" type="file" accept="audio/*">
-  <p style="margin-top:8px">or paste a soundgasm link</p>
+  <p style="margin-top:8px">clip link</p>
   <input id="url" autocapitalize="off" autocorrect="off">
-  <div class="bar" style="margin-top:8px"><button class="ghost" id="use">set voice from link</button></div>
+  <div class="bar" style="margin-top:8px"><button class="ghost" id="dl">download clip</button><button class="ghost" id="useclip">use clip as voice</button></div>
+  <p style="margin-top:8px">pick any file from Files (trimmed to 25s)</p>
+  <input id="file" type="file">
   <p style="margin-top:8px">key</p>
   <input id="key" type="password" autocapitalize="off" autocorrect="off">
   <div class="bar" style="margin-top:8px"><button class="ghost" id="save">save key</button></div>
@@ -89,6 +89,7 @@ if (localStorage.getItem('vn_pass') === PASS) {
 const $ = i => document.getElementById(i);
 const API = 'https://api.venice.ai/api/v1';
 const TTS = 'tts-chatterbox-hd';
+const AC = window.AudioContext || window.webkitAudioContext;
 const RELAYS = [
   u => 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(u),
   u => 'https://api.allorigins.win/raw?url=' + encodeURIComponent(u),
@@ -143,14 +144,51 @@ async function pull(url){
       if (b.size > 2000) return b;
     } catch (e) {}
   }
-  throw new Error('every relay refused — use the Files picker instead');
+  throw new Error('every relay refused — use the Files picker');
 }
 
-async function sendVoice(blob, src){
+function toWav(buf){
+  const ch = buf.getChannelData(0), n = ch.length, ab = new ArrayBuffer(44 + n * 2), v = new DataView(ab);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 24000, true); v.setUint32(28, 48000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, ch[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+
+async function trim(blob){
+  const ctx = new AC();
+  const dec = await ctx.decodeAudioData(await blob.arrayBuffer());
+  const secs = 25;
+  const off = new OfflineAudioContext(1, Math.floor(24000 * secs), 24000);
+  const s = off.createBufferSource(); s.buffer = dec; s.connect(off.destination);
+  s.start(0, 2, secs);
+  const out = toWav(await off.startRendering());
+  try { ctx.close(); } catch (e) {}
+  return out;
+}
+
+async function fromLink(){
+  const src = $('url').value.trim();
+  if (!src) throw new Error('paste a clip link first');
+  let media = src;
+  if (!/^https:\/\/media\.soundgasm\.net\//.test(src)) {
+    const html = await (await pull(src)).text();
+    media = html.match(/https:\/\/media\.soundgasm\.net\/sounds\/[^"']+/)?.[0];
+    if (!media) throw new Error('no audio at that link');
+  }
+  const blob = await pull(media);
+  try { return await trim(blob); } catch (e) { return blob; }
+}
+
+async function sendVoice(blob, src, name){
   if (blob.size > 30e6) throw new Error('file too big');
+  const fname = name || (blob.type.indexOf('wav') > -1 ? 'ref.wav' : 'ref.m4a');
   const fd = new FormData();
   fd.append('model', TTS);
-  fd.append('file', new Blob([blob], { type: blob.type.startsWith('audio') ? blob.type : 'audio/mp4' }), 'ref.m4a');
+  fd.append('file', new Blob([blob], { type: blob.type || 'audio/mp4' }), fname);
   const v = await fetch(API + '/audio/voices', { method:'POST', headers:{ Authorization:'Bearer ' + key() }, body: fd });
   if (!v.ok) throw new Error('clone failed ' + v.status);
   const { id } = await v.json();
@@ -158,59 +196,113 @@ async function sendVoice(blob, src){
   $('chip').textContent = 'voice ready'; $('chip').classList.add('on');
 }
 
-$('file').onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
-  $('st').textContent = 'uploading clip…';
-  try { await sendVoice(f, cfg().url || REF); $('st').textContent = 'voice set — tap make the file'; }
-  catch (err) { $('st').textContent = err.message; }
-};
-
-$('use').onclick = async () => {
-  const src = $('url').value.trim(); if (!src) return;
-  $('st').textContent = 'pulling the clip…';
+$('dl').onclick = async () => {
+  $('st').textContent = 'getting clip, then trimming…';
   try {
-    let media = src;
-    if (!/^https:\/\/media\.soundgasm\.net\//.test(src)) {
-      const html = await (await pull(src)).text();
-      media = html.match(/https:\/\/media\.soundgasm\.net\/sounds\/[^"']+/)?.[0];
-      if (!media) throw new Error('no audio at that link');
-    }
-    await sendVoice(await pull(media), src);
-    $('st').textContent = 'voice set — tap make the file';
+    const b = await fromLink();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b); a.download = 'clip.wav';
+    document.body.append(a); a.click(); a.remove();
+    $('st').textContent = 'saved — look in Files, Downloads';
   } catch (e) { $('st').textContent = e.message; }
 };
 
-let mkAbort = null, mkTick = null;
+$('useclip').onclick = async () => {
+  $('st').textContent = 'getting clip, then trimming…';
+  try { await sendVoice(await fromLink(), $('url').value.trim()); $('st').textContent = 'voice set — tap make the video'; }
+  catch (e) { $('st').textContent = e.message; }
+};
+
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('st').textContent = 'reading clip…';
+  try {
+    let blob = f, name = f.name;
+    try { blob = await trim(f); name = 'ref.wav'; } catch (err) {}
+    await sendVoice(blob, cfg().url || REF, name);
+    $('st').textContent = 'voice set — tap make the video';
+  } catch (err) { $('st').textContent = err.message; }
+};
+
+function pickMime(){
+  const c = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return c.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+}
+
+async function renderVideo(buf){
+  const W = 720, H = 1280;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const ac = new AC();
+  const dest = ac.createMediaStreamDestination();
+  const src = ac.createBufferSource(); src.buffer = buf;
+  src.connect(dest); src.connect(ac.destination);
+  const stream = cv.captureStream(30);
+  dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+  const mime = pickMime();
+  const mr = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 2500000 } : undefined);
+  const parts = [];
+  mr.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+  const stopped = new Promise(r => { mr.onstop = r; });
+  const t0 = performance.now();
+  let raf;
+  const draw = () => {
+    const t = (performance.now() - t0) / 1000;
+    const grd = g.createLinearGradient(0, 0, 0, H);
+    grd.addColorStop(0, '#181318'); grd.addColorStop(1, '#0a090b');
+    g.fillStyle = grd; g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(207,122,156,0.85)'; g.lineWidth = 3;
+    g.beginPath(); g.arc(W / 2, H / 2 - 40, 92 + Math.sin(t * 2) * 9, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(207,122,156,0.25)'; g.lineWidth = 1;
+    g.beginPath(); g.arc(W / 2, H / 2 - 40, 130, 0, Math.PI * 2); g.stroke();
+    g.textAlign = 'center';
+    g.fillStyle = 'rgba(244,239,241,0.8)'; g.font = '500 26px system-ui';
+    g.fillText('voice notes from her', W / 2, H - 130);
+    g.fillStyle = 'rgba(244,239,241,0.35)'; g.font = '400 20px system-ui';
+    g.fillText(Math.floor(t) + 's', W / 2, H - 92);
+    raf = requestAnimationFrame(draw);
+  };
+  draw();
+  mr.start(1000);
+  src.start();
+  await new Promise(r => { src.onended = r; setTimeout(r, (buf.duration + 1.5) * 1000); });
+  mr.stop(); cancelAnimationFrame(raf); await stopped;
+  try { ac.close(); } catch (e) {}
+  const type = (mime || 'video/webm').split(';')[0];
+  return { blob: new Blob(parts, { type }), ext: type.indexOf('mp4') > -1 ? 'mp4' : 'webm' };
+}
+
+let mkAbort = null;
 async function make(){
   if (mkAbort) { mkAbort.abort(); return; }
   const text = $('script').value.trim();
   if (!text) { $('hint').textContent = 'the script box is empty'; return; }
   if (!cfg().voice) { $('hint').textContent = 'set a voice first'; return; }
   mkAbort = new AbortController();
-  let secs = 0;
-  $('hint').textContent = 'recording… 0s (tap button to stop)';
-  mkTick = setInterval(() => { secs++; $('hint').textContent = 'recording… ' + secs + 's (tap button to stop)'; }, 1000);
-  const cutoff = setTimeout(() => mkAbort && mkAbort.abort(), 120000);
+  $('hint').textContent = 'recording her voice…';
   try {
     const r = await fetch(API + '/audio/speech', { method:'POST', signal: mkAbort.signal,
       headers:{ Authorization:'Bearer ' + key(), 'Content-Type':'application/json' },
       body: JSON.stringify({ model: TTS, voice: cfg().voice, input: text.slice(0,3900), speed: 0.9 }) });
     if (!r.ok) {
       const body = await r.text().catch(() => '');
-      throw new Error(r.status === 402 ? 'failed 402 — no credits on the key' : 'failed ' + r.status + ' ' + body.slice(0, 80));
+      throw new Error(r.status === 402 ? 'failed 402 — no credits on the key' : 'failed ' + r.status + ' ' + body.slice(0, 70));
     }
-    const url = URL.createObjectURL(await r.blob());
-    $('hint').textContent = 'done in ' + secs + 's — tap play below, then save';
+    const buf = await new AC().decodeAudioData(await (await r.blob()).arrayBuffer());
+    $('hint').textContent = 'rendering video, ' + Math.round(buf.duration) + 's…';
+    const { blob, ext } = await renderVideo(buf);
+    const url = URL.createObjectURL(blob);
+    $('hint').textContent = 'done — save the ' + ext + ' below';
     $('out').innerHTML = '';
-    const p = document.createElement('audio'); p.src = url; p.controls = true;
-    const a = document.createElement('a'); a.href = url; a.download = 'voice-note.wav'; a.textContent = 'save the file';
-    $('out').append(p, a);
-    p.play().catch(() => {});
+    const v = document.createElement('video');
+    v.src = url; v.controls = true; v.playsInline = true; v.setAttribute('playsinline', '');
+    const a = document.createElement('a');
+    a.href = url; a.download = 'voice-note.' + ext; a.textContent = 'save the ' + ext;
+    $('out').append(v, a);
+    v.play().catch(() => {});
   } catch (e) {
-    $('hint').textContent = e.name === 'AbortError' ? 'stopped at ' + secs + 's — tap to try again' : e.message;
-  } finally {
-    clearInterval(mkTick); clearTimeout(cutoff); mkAbort = null;
-  }
+    $('hint').textContent = e.name === 'AbortError' ? 'stopped — tap to try again' : e.message;
+  } finally { mkAbort = null; }
 }
 $('make').onclick = make;
 
@@ -244,13 +336,10 @@ $('t').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefa
 
 (async () => {
   if (!cfg().voice) {
-    try {
-      const blob = await pull(REF);
-      await sendVoice(blob, REF);
-      $('hint').textContent = 'voice ready — tap make the file';
-    } catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message; }
+    try { await sendVoice(await pull(REF), REF); $('hint').textContent = 'voice ready — tap make the video'; }
+    catch (e) { $('hint').textContent = 'voice setup failed: ' + e.message; }
   } else {
-    $('hint').textContent = 'tap make the file for a new one';
+    $('hint').textContent = 'tap make the video';
   }
 })();
 
